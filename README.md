@@ -1,111 +1,51 @@
-# FunBox
+<p align="center">
+  <img src="docs/images/funbox.png" alt="FunBox" width="100%">
+</p>
 
-> Une boîte à mini-jeux électronique pilotée par Arduino, un peu comme une borne d'arcade miniature.
+<p align="center">
+  <strong>Quatre mini-jeux sur Arduino Uno R3</strong><br>
+  Paul Crémoux Guiblain et Philippe Lecoq - ESEO Dijon
+</p>
 
-Projet réalisé dans le cadre du cursus Informatique & Électronique de l'ESEO Dijon (2ᵉ année, E2), par **Paul Crémoux Guiblain** et **Philippe Lecoq**.
+<p align="center">
+  <a href="code/FunBox/FunBox.ino"><strong>Ouvrir le code source</strong></a> -
+  <a href="docs/images/cablage.png">Voir le schéma de câblage</a>
+</p>
 
-![Statut](https://img.shields.io/badge/statut-en%20cours-yellow)
-![Plateforme](https://img.shields.io/badge/plateforme-Arduino-00979D)
-![Licence](https://img.shields.io/badge/licence-MIT-blue)
+La FunBox est une console en bois qui regroupe quatre mini-jeux. Tourne la molette pour choisir un jeu et appuie dessus pour valider.
 
-<!-- Logo du projet -->
-<!-- ![Logo FunBox](docs/logo.png) -->
+## Charger le programme
 
----
+1. Décompresse l'archive et ouvre [FunBox.ino](code/FunBox/FunBox.ino) dans l'IDE Arduino. Garde le fichier dans son dossier `FunBox`.
+2. Installe **U8g2** d'Oliver Kraus depuis le gestionnaire de bibliothèques.
+3. **Hors tension, débranche le buzzer de D1/TX.** Cette broche sert aussi au téléversement.
+4. Branche la carte, sélectionne **Arduino Uno** et le port correspondant, puis clique sur **Téléverser**. Coupe l'alimentation avant de rebrancher le buzzer.
 
-## Sommaire
+## Retrouver un jeu dans le code
 
-- [Présentation](#présentation)
-- [Les 4 jeux](#les-4-jeux)
-- [Matériel utilisé](#matériel-utilisé)
-- [Architecture logicielle](#architecture-logicielle)
-- [Installation](#installation)
-- [Structure du dépôt](#structure-du-dépôt)
-- [Feuille de route](#feuille-de-route)
-- [Équipe](#équipe)
-- [Licence](#licence)
+Tout le programme tient dans un fichier. À la fin, `loop()` lit les commandes, puis `avancer()` appelle la fonction correspondant à l'étape en cours.
 
----
+| Jeu | Fonction | But |
+| --- | --- | --- |
+| Réflexes F1 | `jouerF1()` | Appuyer sur jaune dès que les trois feux s'éteignent. |
+| Simon | `jouerSimon()` | Reproduire la suite de couleurs avec les quatre boutons. |
+| Reproduction d'angle | `jouerAngle()` | Mémoriser l'angle, puis replacer l'aiguille avec la molette. |
+| Timing parfait | `jouerTiming()` | Appuyer sur jaune au passage du trait dans le cadre. Les bords comptent. |
 
-## Présentation
+La fonction `lireBouton()` attend **12 ms de stabilité** pour valider un appui. Elle garde l'heure du premier contact pour la F1 et la position du trait à cet instant pour le Timing.
 
-FunBox est une boîte de jeux électronique regroupant quatre mini-jeux distincts, accessibles depuis un menu principal. Chaque jeu sollicite une compétence différente du joueur (réflexes, mémoire, précision, timing), avec un affichage des scores sur un écran OLED et un retour sonore via un buzzer.
+<details>
+<summary>Broches de l'Arduino Uno R3</summary>
 
-Le projet met en pratique des compétences en programmation embarquée (C++/Arduino), en électronique (câblage, gestion d'entrées/sorties) et en conception mécanique (boîtier découpé/gravé au laser).
+| Composant | Broches |
+| --- | --- |
+| Écran OLED SH1106, 128 x 64 | A4 (SDA) et A5 (SCL), adresse I2C `0x3C` |
+| Encodeur et touches du module | D2 et D3 pour la rotation, D4 pour CONFIRM, D5 pour le clic, D6 pour BACK |
+| Feux de F1 | D7, D8 et D9 |
+| LED du Simon | D10 rouge, D11 jaune, D12 verte, D13 bleue |
+| Boutons | A0 jaune, A1 vert, A2 bleu, A3 rouge |
+| Buzzer | D1/TX |
 
-## Les 4 jeux
+Chaque LED a une résistance de 330 ohms en série. Les boutons de couleur relient leur entrée à la masse quand on appuie. On utilise les résistances de rappel internes de l'Arduino avec `INPUT_PULLUP`.
 
-| # | Jeu | Principe |
-|---|-----|----------|
-| 1 | **Réaction F1** | Trois LED s'allument façon grille de départ de F1, puis s'éteignent après un délai aléatoire. Le joueur doit appuyer le plus vite possible. Un appui prématuré est pénalisé. |
-| 2 | **Mémoire (Simon)** | La boîte allume une séquence de LED que le joueur doit reproduire dans l'ordre. La séquence s'allonge à chaque réussite. |
-| 3 | **Angle** | Une jauge est affichée à un angle donné pendant un temps limité. Le joueur doit reproduire cet angle à l'aide d'un potentiomètre. |
-| 4 | **Timing** | Une jauge progresse en continu. Le joueur doit appuyer lorsqu'elle se trouve dans une zone cible, sur le principe d'un jeu de rythme. |
-
-## Matériel utilisé
-
-- Carte **Arduino Uno**
-- Écran **OLED I2C 0,96" 128x64** (SSD1306)
-- Potentiomètre **10 kΩ**
-- 6 grosses **LED** type F1
-- 9 **boutons-poussoirs dôme lumineux** type arcade (LED intégrée)
-- **Buzzer actif** (retour sonore)
-- **Boîtier pile 9V** avec interrupteur intégré
-- Résistances, câbles de connexion, breadboard/perfboard
-- Boîtier découpé et gravé au laser
-
-## Architecture logicielle
-
-Le programme repose sur une machine à états non bloquante (utilisation de `millis()` plutôt que `delay()`), organisée autour d'un menu principal permettant de naviguer entre les quatre jeux et de lancer celui sélectionné.
-
-L'algorigramme détaillé du fonctionnement (vue générale + un algorigramme par jeu) est disponible dans le dossier [`docs/`](docs/).
-
-## Installation
-
-1. Cloner le dépôt :
-   ```bash
-   git clone https://github.com/paulcrg/FunBox.git
-   ```
-2. Ouvrir le projet dans l'[IDE Arduino](https://www.arduino.cc/en/software).
-3. Installer les bibliothèques nécessaires via le gestionnaire de bibliothèques :
-   - `Adafruit_SSD1306`
-   - `Adafruit_GFX`
-4. Sélectionner la carte **Arduino Uno** et le port série correspondant.
-5. Téléverser le sketch principal situé dans `code/FunBox/FunBox.ino`.
-
-## Structure du dépôt
-
-```
-FunBox/
-├── code/               # Code source Arduino (C++)
-│   └── FunBox/
-│       └── FunBox.ino
-├── docs/               # Documentation, algorigrammes, comptes-rendus
-├── hardware/           # Schémas de câblage, modèles de découpe laser
-├── README.md
-└── LICENSE
-```
-
-## Feuille de route
-
-- [x] Définition du concept et des 4 jeux
-- [x] Choix du matériel et commande des composants
-- [x] Réalisation des algorigrammes détaillés
-- [x] Choix de la carte (Arduino)
-- [ ] Design final du logo
-- [ ] Modèle de découpe/gravure laser du boîtier
-- [ ] Prototypage logiciel en ligne (Wokwi)
-- [ ] Câblage physique et tests unitaires
-- [ ] Intégration complète et assemblage du boîtier
-- [ ] Soutenance finale
-
-## Équipe
-
-| Nom | Rôle |
-|-----|------|
-| **Paul Crémoux Guiblain** | Électronique, logique logicielle, algorigrammes |
-| **Philippe Lecoq** | Conception mécanique, identité visuelle (logo, croquis) |
-
-## Licence
-
-Ce projet est distribué sous licence MIT. Voir le fichier [`LICENSE`](LICENSE) pour plus de détails.
+</details>
