@@ -10,9 +10,9 @@
 <p align="center">
   <a href="code/FunBox/FunBox.ino"><strong>Code source</strong></a> |
   <a href="docs/images/cablage.png">Schéma de câblage</a> |
-  <a href="docs/Notice\_FunBox.pdf">Notice</a> |
-  <a href="docs/FunBox\_Guide\_de\_jeu.pdf">Guide de jeu</a> |
-  <a href="docs/Affiche\_FunBox\_A4.pdf">Affiche A4</a>
+  <a href="docs/notice.pdf">Notice</a> |
+  <a href="docs/guide.pdf">Guide de jeu</a> |
+  <a href="docs/affiche.pdf">Affiche A4</a>
 </p>
 
 Réalisée en binôme à l'ESEO Dijon, FunBox réunit quatre mini-jeux dans un boîtier en bois. Ce projet de deuxième année de cycle préparatoire intégré associe la conception du boîtier, le câblage des composants et la programmation en C++ sur Arduino.
