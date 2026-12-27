@@ -1,10 +1,3 @@
-/*
-  FunBox | Paul Crémoux Guiblain et Philippe Lecoq | ESEO Dijon
-  Arduino Uno R3 et écran SH1106 (128 x 64). Bibliothèque U8g2.
-  Pour suivre une partie, commencer par loop() en fin de fichier.
-  Le buzzer utilise D1/TX. Le débrancher hors tension avant le téléversement.
-*/
-
 #include <Arduino.h>
 #include <Wire.h>
 #include <U8g2lib.h>
@@ -14,22 +7,24 @@ typedef const __FlashStringHelper *Texte;
 
 // Branchements
 
-// Les LED du Simon, les notes et les boutons de couleur suivent le même ordre.
-const byte TRA = 2, TRB = 3, BUZZER = 1;
+// Les couleurs du Simon suivent le même ordre pour les LED, les notes et les boutons.
+const byte TRA = 2;  // sortie A de la molette
+const byte TRB = 3;  // sortie B de la molette
+const byte BUZZER = 1;
 const byte FEUX[] = {7, 8, 9};
 const byte LED_SIMON[] = {10, 11, 12, 13};  // rouge, jaune, vert, bleu
 const unsigned int NOTES[] = {262, 330, 392, 523};
 
-// Les trois premières touches sont sur le module de l'écran.
-// CON = confirmation, PSH = clic sur la molette, BAK = retour.
-enum Touche { CON, PSH, BAK, ROUGE, JAUNE, VERT, BLEU, NB_TOUCHES };
+// Les broches sont rangées dans le même ordre que les touches.
+// CONFIRM et BACK sont les deux touches du module. CLIC correspond à la molette.
+enum Touche { CONFIRM, CLIC, BACK, ROUGE, JAUNE, VERT, BLEU, NB_TOUCHES };
 const byte BROCHES[] = {4, 5, 6, A3, A0, A1, A2};
 
 U8G2_SH1106_128X64_NONAME_1_HW_I2C oled(U8G2_R0, U8X8_PIN_NONE);
 
 // Réglages et variables
 
-const int TRANSITIONS_PAR_CRAN = 4;
+const int TRANSITIONS_PAR_CRAN = 4;  // 4 changements de signal pour un cran
 const int SENS_MOLETTE = -1;
 const unsigned long ANTI_REBOND_US = 12000;  // 12 ms
 const unsigned long LIMITE_F1_US = 3000000UL;  // 3 s
@@ -50,11 +45,15 @@ enum Etat {
 };
 
 Etat etat = MENU;
-byte jeu = F1, selection = 0;
-unsigned int records[4], score;
+byte jeu = F1;
+byte selection = 0;
+unsigned int records[4];
+unsigned int score;
 bool nouveauRecord;
 Texte bilan;
-unsigned long debut, dernierDessin, dernierePanne;
+unsigned long debut;
+unsigned long dernierDessin;
+unsigned long dernierePanne;
 bool rafraichir = true;
 bool repriseEcran = false;
 bool hasardInitialise = false;
@@ -74,9 +73,11 @@ struct Bouton {
 };
 
 Bouton boutons[NB_TOUCHES];
-bool validationPossible = false, retourMolettePossible = true;
+bool validationPossible = false;
+bool retourMolettePossible = true;
 volatile int transitions = 0;
-volatile bool ancienA, ancienB;
+volatile bool ancienA;
+volatile bool ancienB;
 int resteMolette = 0;
 
 // Réflexes F1
@@ -85,17 +86,26 @@ unsigned int attenteFeux;
 unsigned long extinctionUs;
 
 // Simon
-byte sequenceSimon[MAX_SIMON], niveau, indexSimon;
-bool ledAllumee, couleurDisponible[4];
+byte sequenceSimon[MAX_SIMON];
+byte niveau;
+byte indexSimon;
+bool ledAllumee;
+bool couleurDisponible[4];
 int echoCouleur = -1;
 unsigned long debutEcho;
 
 // Reproduction d'angle
-int cibleAngle, angleJoueur;
+int cibleAngle;
+int angleJoueur;
 
 // Timing parfait
-byte cibleJauge, positionJauge, rayonJauge, positionVisible;
-unsigned int dureeTraversee, serie, recordAvantSerie;
+byte cibleJauge;
+byte positionJauge;
+byte rayonJauge;
+byte positionVisible;
+unsigned int dureeTraversee;
+unsigned int serie;
+unsigned int recordAvantSerie;
 bool jaugeVisible = false;
 
 // Molette et boutons
@@ -137,17 +147,19 @@ int lireCrans() {
 
 // Une touche en cours de stabilisation compte aussi comme occupée.
 bool boutonOccupe(int touche) {
-  return boutons[touche].brut || boutons[touche].stable ||
-         boutons[touche].contactEnCours || boutons[touche].appui;
+  const Bouton &bouton = boutons[touche];
+  bool enfonce = bouton.brut || bouton.stable;
+  bool enAttente = bouton.contactEnCours || bouton.appui;
+  return enfonce || enAttente;
 }
 
 // Le clic de la molette et CONFIRM peuvent se fermer presque en même temps.
 bool moletteRelachee() {
-  return !boutonOccupe(PSH) && !boutonOccupe(CON);
+  return !boutonOccupe(CLIC) && !boutonOccupe(CONFIRM);
 }
 
-// BAK sert aussi de bouton de jeu sur ces écrans.
-bool bakValide() {
+// BACK sert aussi de bouton de jeu sur ces écrans.
+bool backSertAValider() {
   if (jeu == SIMON && (etat == REGLES || etat == PRET || etat == RESULTAT)) {
     return true;
   }
@@ -156,15 +168,21 @@ bool bakValide() {
 
 // Le rouge est réservé au retour ou à une couleur du Simon.
 bool peutValider(int touche) {
-  if (touche == ROUGE) return false;
-  if (touche == BAK) return bakValide();
+  if (touche == ROUGE) {
+    return false;
+  }
+  if (touche == BACK) {
+    return backSertAValider();
+  }
   return true;
 }
 
 // On attend que toutes les touches de validation soient relâchées.
 bool actionsRelachees() {
   for (int i = 0; i < NB_TOUCHES; i++) {
-    if (peutValider(i) && boutonOccupe(i)) return false;
+    if (peutValider(i) && boutonOccupe(i)) {
+      return false;
+    }
   }
   return true;
 }
@@ -224,7 +242,9 @@ void lireBoutons(byte position) {
 
 // Si deux appuis arrivent dans le même tour de boucle, le premier compte.
 int lireAction() {
-  if (!validationPossible) return -1;
+  if (!validationPossible) {
+    return -1;
+  }
 
   int premier = -1;
   unsigned long maintenantUs = micros();
@@ -245,14 +265,23 @@ int lireAction() {
   return premier;
 }
 
-// Dans le Simon, le rouge est une couleur. On quitte avec la molette ou BAK.
+// Dans le Simon, le rouge est une couleur. On quitte avec la molette ou BACK.
 bool retourDemande() {
   if (etat == DEMO_SIMON || etat == SAISIE_SIMON) {
-    if (moletteRelachee()) retourMolettePossible = true;
-    return (retourMolettePossible && boutons[PSH].appui) || boutons[BAK].appui;
+    if (moletteRelachee()) {
+      retourMolettePossible = true;
+    }
+    bool clicMolette = retourMolettePossible && boutons[CLIC].appui;
+    return clicMolette || boutons[BACK].appui;
   }
-  if (boutons[ROUGE].appui) return true;
-  return boutons[BAK].appui && !bakValide() && etat != TOUCHE_TIMING;
+  if (boutons[ROUGE].appui) {
+    return true;
+  }
+  // Sur certains écrans, BACK sert à valider ou à jouer.
+  if (backSertAValider() || etat == TOUCHE_TIMING) {
+    return false;
+  }
+  return boutons[BACK].appui;
 }
 
 // Changement d'écran et scores
@@ -317,13 +346,19 @@ void terminer(Texte titre, unsigned int valeur, bool valide) {
 
 // Un contact pris juste avant la limite peut encore être en train de rebondir.
 bool contactEnAttente() {
-  if (!validationPossible) return false;
+  if (!validationPossible) {
+    return false;
+  }
   for (int i = 0; i < NB_TOUCHES; i++) {
-    if (!peutValider(i) || !boutons[i].contactEnCours) continue;
+    if (!peutValider(i) || !boutons[i].contactEnCours) {
+      continue;
+    }
     unsigned long reaction = boutons[i].premierContactUs - extinctionUs;
     // On accorde au contact en cours jusqu'à 50 ms pour se stabiliser.
     unsigned long attente = micros() - boutons[i].premierContactUs;
-    if (reaction <= LIMITE_F1_US && attente < 50000UL) return true;
+    if (reaction <= LIMITE_F1_US && attente < 50000UL) {
+      return true;
+    }
   }
   return false;
 }
@@ -352,17 +387,23 @@ void jouerF1(int action) {
 
   if (action >= 0) {
     // Un appui commencé avant l'extinction peut être confirmé juste après.
-    long ecart = long(boutons[action].appuiUs - extinctionUs);
+    unsigned long instantAppui = boutons[action].appuiUs;
+    long ecart = long(instantAppui - extinctionUs);
     if (ecart < 0) {
       terminer(F("Faux depart !"), AUCUN, false);
-    } else if ((unsigned long) ecart <= LIMITE_F1_US) {
+      return;
+    }
+
+    if ((unsigned long) ecart <= LIMITE_F1_US) {
       unsigned int tempsMs = (ecart + 500) / 1000;
       terminer(F("Temps de reaction"), tempsMs, true);
     } else {
       terminer(F("Trop lent !"), AUCUN, false);
     }
   } else if (micros() - extinctionUs > LIMITE_F1_US + ANTI_REBOND_US) {
-    if (!contactEnAttente()) terminer(F("Trop lent !"), AUCUN, false);
+    if (!contactEnAttente()) {
+      terminer(F("Trop lent !"), AUCUN, false);
+    }
   }
 }
 
@@ -370,7 +411,8 @@ void jouerF1(int action) {
 
 // On conserve les couleurs précédentes et on en ajoute une seule.
 void nouvelleMancheSimon() {
-  sequenceSimon[niveau] = random(4);
+  int nouvelleCouleur = random(4);
+  sequenceSimon[niveau] = nouvelleCouleur;
   niveau++;
   indexSimon = 0;
   ledAllumee = false;
@@ -382,7 +424,9 @@ void nouvelleMancheSimon() {
 void montrerSequence() {
   unsigned long age = millis() - debut;
   unsigned long pause = 200;
-  if (indexSimon == 0) pause = 650;
+  if (indexSimon == 0) {
+    pause = 650;
+  }
   int couleur = sequenceSimon[indexSimon];
   if (!ledAllumee && age >= pause) {
     digitalWrite(LED_SIMON[couleur], HIGH);
@@ -423,7 +467,9 @@ void jouerSimon() {
       return;
     }
   }
-  if (indexSimon == niveau) return;
+  if (indexSimon == niveau) {
+    return;
+  }
 
   // On cherche sur quelle couleur le joueur vient d'appuyer.
   int choix = -1;
@@ -432,7 +478,9 @@ void jouerSimon() {
     if (!boutonOccupe(touche)) {
       couleurDisponible[c] = true;
     }
-    if (!boutons[touche].appui || !couleurDisponible[c]) continue;
+    if (!boutons[touche].appui || !couleurDisponible[c]) {
+      continue;
+    }
     if (choix >= 0) {
       terminer(F("Deux boutons !"), niveau - 1, niveau > 1);
       return;
@@ -440,12 +488,16 @@ void jouerSimon() {
     choix = c;
   }
 
-  if (choix < 0) return;
+  if (choix < 0) {
+    return;
+  }
   if (choix != sequenceSimon[indexSimon]) {
     terminer(F("Erreur de sequence"), niveau - 1, niveau > 1);
     return;
   }
-  if (echoCouleur >= 0) digitalWrite(LED_SIMON[echoCouleur], LOW);
+  if (echoCouleur >= 0) {
+    digitalWrite(LED_SIMON[echoCouleur], LOW);
+  }
   digitalWrite(LED_SIMON[choix], HIGH);
   tone(BUZZER, NOTES[choix], 100);
   echoCouleur = choix;
@@ -458,14 +510,20 @@ void jouerSimon() {
 // Chaque cran d'écart coûte 25 points, jusqu'à la limite de 9 degrés.
 int scoreAngle(int cible, int joueur) {
   int ecart = abs(joueur - cible);
-  if (ecart > TOLERANCE_ANGLE) return 0;
-  return 100 - 25 * (ecart / PAS_ANGLE);
+  if (ecart > TOLERANCE_ANGLE) {
+    return 0;
+  }
+
+  int cransEcart = ecart / PAS_ANGLE;
+  return 100 - 25 * cransEcart;
 }
 
 // L'aiguille n'est réglable qu'après les 1,65 s d'observation.
 void jouerAngle(int crans, bool ok) {
   if (etat == MODELE_ANGLE) {
-    if (millis() - debut >= DUREE_MODELE) aller(SAISIE_ANGLE);
+    if (millis() - debut >= DUREE_MODELE) {
+      aller(SAISIE_ANGLE);
+    }
     return;
   }
   if (crans != 0) {
@@ -489,7 +547,9 @@ void jouerAngle(int crans, bool ok) {
 void lancerJauge() {
   // On augmente la vitesse jusqu'à 40 réussites.
   int difficulte = min(serie, 40U);
-  dureeTraversee = 650 + 20000UL / (10 + 3 * difficulte);
+  // Plus la série est longue, plus le trait traverse vite la jauge.
+  int facteurVitesse = 10 + 3 * difficulte;
+  dureeTraversee = 650 + 20000UL / facteurVitesse;
   rayonJauge = max(4, 22 - difficulte);
   cibleJauge = random(rayonJauge + 7, 94 - rayonJauge);
   positionJauge = 0;
@@ -505,7 +565,9 @@ bool dansZoneTiming(int position) {
 // On juge la position mémorisée au contact, même si le trait a avancé.
 void jouerTiming(int action) {
   if (etat == TOUCHE_TIMING) {
-    if (millis() - debut >= 500) lancerJauge();
+    if (millis() - debut >= 500) {
+      lancerJauge();
+    }
     return;
   }
 
@@ -513,10 +575,14 @@ void jouerTiming(int action) {
     positionJauge = boutons[action].positionAppui;
     if (!dansZoneTiming(positionJauge)) {
       terminer(F("Serie terminee"), serie, false);
-      nouveauRecord = serie > 0 && (recordAvantSerie == AUCUN || serie > recordAvantSerie);
+      bool premierScore = recordAvantSerie == AUCUN;
+      bool recordBattu = serie > recordAvantSerie;
+      nouveauRecord = serie > 0 && (premierScore || recordBattu);
       return;
     }
-    if (serie < AUCUN - 1) serie++;
+    if (serie < AUCUN - 1) {
+      serie++;
+    }
     if (records[TIMING] == AUCUN || serie > records[TIMING]) {
       records[TIMING] = serie;
     }
@@ -526,8 +592,12 @@ void jouerTiming(int action) {
   }
 
   // Pendant l'anti-rebond, on ne décale plus le trait.
-  if (validationPossible && !actionsRelachees()) return;
-  if (millis() - dernierDessin < 16) return;
+  if (validationPossible && !actionsRelachees()) {
+    return;
+  }
+  if (millis() - dernierDessin < 16) {
+    return;
+  }
 
   // Un aller-retour dure deux traversées. La jauge va de 0 à 100.
   unsigned long phase = (millis() - debut) % (2 * dureeTraversee);
@@ -536,8 +606,9 @@ void jouerTiming(int action) {
     trajet = 2 * dureeTraversee - phase;
   }
 
-  // Ajouter la moitié du diviseur arrondit au pixel le plus proche.
-  int prochaine = (trajet * 100 + dureeTraversee / 2) / dureeTraversee;
+  // On ramène le trajet à une position entre 0 et 100, avec un arrondi.
+  unsigned long positionCalculee = trajet * 100 + dureeTraversee / 2;
+  int prochaine = positionCalculee / dureeTraversee;
   if (prochaine != positionJauge) {
     positionJauge = prochaine;
     rafraichir = true;
@@ -585,12 +656,18 @@ void demarrer() {
 // Libellé des six choix du menu.
 Texte nom(byte i) {
   switch (i) {
-    case F1: return F("Reflexes F1");
-    case SIMON: return F("Simon");
-    case ANGLE: return F("Angle");
-    case TIMING: return F("Timing");
-    case 4: return F("Records");
-    default: return F("Nouveau joueur");
+    case F1:
+      return F("Reflexes F1");
+    case SIMON:
+      return F("Simon");
+    case ANGLE:
+      return F("Angle");
+    case TIMING:
+      return F("Timing");
+    case 4:
+      return F("Records");
+    default:
+      return F("Nouveau joueur");
   }
 }
 
@@ -612,9 +689,15 @@ void valeurScore(byte i, unsigned int v) {
     return;
   }
   oled.print(v);
-  if (i == F1) oled.print(F(" ms"));
-  if (i == SIMON) oled.print(F(" niv."));
-  if (i == ANGLE) oled.print(F("/100"));
+  if (i == F1) {
+    oled.print(F(" ms"));
+  }
+  if (i == SIMON) {
+    oled.print(F(" niv."));
+  }
+  if (i == ANGLE) {
+    oled.print(F("/100"));
+  }
 }
 
 // Le bandeau du haut affiche le jeu à gauche et l'étape à droite.
@@ -726,7 +809,9 @@ void menu() {
   manette(106, 1);
   oled.setDrawColor(1);
   int premier = 0;
-  if (selection >= 3) premier = 3;
+  if (selection >= 3) {
+    premier = 3;
+  }
   for (int j = 0; j < 3; j++) {
     int i = premier + j;
     int y = 13 + 13 * j;
@@ -787,10 +872,14 @@ void aiguille(byte angle) {
   // Le centre du demi-cercle est (64, 48) et son rayon vaut 27 pixels.
   // À droite de 90°, on reprend la même hauteur par symétrie.
   int cran = angle / PAS_ANGLE;
-  if (angle > 90) cran = (180 - angle) / PAS_ANGLE;
+  if (angle > 90) {
+    cran = (180 - angle) / PAS_ANGLE;
+  }
 
   int x = 64 - sinus[30 - cran];
-  if (angle > 90) x = 64 + sinus[30 - cran];
+  if (angle > 90) {
+    x = 64 + sinus[30 - cran];
+  }
   int y = 48 - sinus[cran];
 
   oled.drawCircle(64, 48, 27, U8G2_DRAW_UPPER_LEFT | U8G2_DRAW_UPPER_RIGHT);
@@ -822,7 +911,7 @@ void dessiner() {
       oled.setCursor(79, 21 + 10 * i);
       valeurScore(i, records[i]);
     }
-    pied(F("Rouge / BAK : menu"));
+    pied(F("Rouge / BACK : menu"));
   } else if (etat == PRET) {
     entete(nom(jeu), F("DEPART"));
     icone(jeu, 12, 27);
@@ -895,7 +984,9 @@ void dessiner() {
 // sur la page 4 (lignes 32 à 39). On relit les boutons avant et après son envoi.
 void afficher() {
   // Si le module ne répond plus, on lui laisse 250 ms avant de réessayer.
-  if (repriseEcran && millis() - dernierePanne < 250) return;
+  if (repriseEcran && millis() - dernierePanne < 250) {
+    return;
+  }
   if (repriseEcran) {
     oled.begin();
     oled.setFont(u8g2_font_6x10_tf);
@@ -948,11 +1039,15 @@ void choisirJeu(int crans, bool valider) {
   if (crans != 0) {
     // Après le dernier choix on revient au premier, et inversement.
     int choix = selection + crans;
-    while (choix < 0) choix += 6;
+    while (choix < 0) {
+      choix += 6;
+    }
     selection = choix % 6;
     rafraichir = true;
   }
-  if (!valider) return;
+  if (!valider) {
+    return;
+  }
 
   if (selection == 5) {
     aller(NOUVEAU);
@@ -975,19 +1070,29 @@ void avancer(int crans, int action) {
       choisirJeu(crans, ok);
       break;
     case RECORDS:
-      if (ok) aller(MENU);
+      if (ok) {
+        aller(MENU);
+      }
       break;
     case NOUVEAU:
-      if (ok) nouveauJoueur();
+      if (ok) {
+        nouveauJoueur();
+      }
       break;
     case RESULTAT:
-      if (ok) aller(REGLES);
+      if (ok) {
+        aller(REGLES);
+      }
       break;
     case REGLES:
-      if (ok) aller(PRET);
+      if (ok) {
+        aller(PRET);
+      }
       break;
     case PRET:
-      if (ok) demarrer();
+      if (ok) {
+        demarrer();
+      }
       break;
     case FEUX_F1:
     case GO_F1:
