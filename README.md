@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <strong>Quatre mini-jeux sur Arduino Uno R3</strong><br>
+  <strong>Quatre mini-jeux sur Arduino</strong><br>
   Paul Crémoux Guiblain et Philippe Lecoq - ESEO Dijon
 </p>
 
