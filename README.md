@@ -43,7 +43,7 @@ La fonction `lireBouton()` valide un appui après **12 ms de stabilité** pour f
 5. Couper l'alimentation avant de rebrancher le buzzer.
 
 <details>
-<summary>Brochage de l'Arduino Uno R3</summary>
+<summary>Brochage de la carte Arduino</summary>
 
 |Composant|Broches|
 |-|-|
